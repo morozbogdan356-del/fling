@@ -1,0 +1,803 @@
+--[[
+    Script Factory — Fling System
+    Developer: Script Factory
+    Channel: https://t.me/script_factory
+    Version: 4.0
+]]
+
+-- ============================================
+-- SERVICES
+-- ============================================
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local StarterGui = game:GetService("StarterGui")
+local LocalPlayer = Players.LocalPlayer
+local TweenService = game:GetService("TweenService")
+
+-- ============================================
+-- STATE
+-- ============================================
+local State = {
+    Active = false,
+    Targets = {},
+    Checkboxes = {},
+    OldPos = nil,
+    FPDH = Workspace.FallenPartsDestroyHeight,
+    Thread = nil,
+    GuiOpen = true,
+    RainbowConn = nil,
+    GlitchConn = nil
+}
+
+-- ============================================
+-- NOTIFY
+-- ============================================
+local function Notify(t, m, d)
+    StarterGui:SetCore("SendNotification", {
+        Title = t,
+        Text = m,
+        Duration = d or 2
+    })
+end
+
+-- ============================================
+-- UTILS
+-- ============================================
+local function Corner(p, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, r or 6)
+    c.Parent = p
+    return c
+end
+
+local function Stroke(p, t, clr)
+    local s = Instance.new("UIStroke")
+    s.Thickness = t or 1
+    s.Color = clr or Color3.fromRGB(255,255,255)
+    s.Parent = p
+    return s
+end
+
+local function MakeBtn(p, pos, size, txt, bg, txtClr, txtSize)
+    local b = Instance.new("TextButton")
+    b.Position = pos
+    b.Size = size
+    b.Text = txt
+    b.BackgroundColor3 = bg
+    b.TextColor3 = txtClr or Color3.fromRGB(255,255,255)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = txtSize or 14
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = false
+    b.ClipsDescendants = true
+    b.Parent = p
+    Corner(b, 6)
+    return b
+end
+
+local function MakeLabel(p, pos, size, txt, clr, sz, align)
+    local l = Instance.new("TextLabel")
+    l.Position = pos
+    l.Size = size
+    l.Text = txt
+    l.TextColor3 = clr or Color3.fromRGB(255,255,255)
+    l.Font = Enum.Font.Gotham
+    l.TextSize = sz or 14
+    l.BackgroundTransparency = 1
+    l.TextXAlignment = align or Enum.TextXAlignment.Left
+    l.Parent = p
+    return l
+end
+
+local function GetPlayers()
+    local list = {}
+    for _, p in Players:GetPlayers() do
+        if p ~= LocalPlayer then
+            table.insert(list, p)
+        end
+    end
+    table.sort(list, function(a,b) return a.Name:lower() < b.Name:lower() end)
+    return list
+end
+
+local function CountTargets()
+    local n = 0
+    for _ in pairs(State.Targets) do n = n + 1 end
+    return n
+end
+
+-- ============================================
+-- GUI BUILD
+-- ============================================
+local GUI = Instance.new("ScreenGui")
+GUI.Name = "ScriptFactory"
+GUI.ResetOnSpawn = false
+GUI.Parent = game:GetService("CoreGui")
+
+-- Main container
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0, 320, 0, 460)
+Main.Position = UDim2.new(0.5, -160, 0.5, -230)
+Main.BackgroundColor3 = Color3.fromRGB(15, 15, 17)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Draggable = true
+Main.Parent = GUI
+Corner(Main, 8)
+Stroke(Main, 1, Color3.fromRGB(50,50,55))
+
+-- ============================================
+-- ANIMATED TOP BAR
+-- ============================================
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, 0, 0, 52)
+TopBar.BackgroundColor3 = Color3.fromRGB(11, 11, 13)
+TopBar.BorderSizePixel = 0
+TopBar.Parent = Main
+Corner(TopBar, 8)
+
+-- Logo circle with toggle function
+local LogoCircle = Instance.new("Frame")
+LogoCircle.Size = UDim2.new(0, 30, 0, 30)
+LogoCircle.Position = UDim2.new(0, 14, 0, 8)
+LogoCircle.BackgroundColor3 = Color3.fromRGB(255, 45, 45)
+LogoCircle.BorderSizePixel = 0
+LogoCircle.Parent = TopBar
+Corner(LogoCircle, 15)
+
+-- Glowing effect on logo
+local LogoGlow = Instance.new("ImageLabel")
+LogoGlow.Size = UDim2.new(0, 44, 0, 44)
+LogoGlow.Position = UDim2.new(0.5, -22, 0.5, -22)
+LogoGlow.Image = "rbxassetid://6815594525"
+LogoGlow.ImageColor3 = Color3.fromRGB(255, 60, 60)
+LogoGlow.ImageTransparency = 0.6
+LogoGlow.BackgroundTransparency = 1
+LogoGlow.Parent = LogoCircle
+
+-- SF text
+local SFText = MakeLabel(LogoCircle, UDim2.new(0,0,0,0), UDim2.new(1,0,1,0), "SF", Color3.fromRGB(255,255,255), 13, Enum.TextXAlignment.Center)
+
+-- Rainbow animation for logo
+local function StartLogoAnimation()
+    if State.RainbowConn then State.RainbowConn:Disconnect() end
+    local hue = 0
+    State.RainbowConn = RunService.RenderStepped:Connect(function(delta)
+        hue = (hue + delta * 0.5) % 1
+        local color = Color3.fromHSV(hue, 1, 1)
+        LogoCircle.BackgroundColor3 = color
+        LogoGlow.ImageColor3 = color
+        
+        -- Pulse size
+        local scale = 1 + math.sin(tick() * 5) * 0.08
+        LogoCircle.Size = UDim2.new(0, 30 * scale, 0, 30 * scale)
+    end)
+end
+
+StartLogoAnimation()
+
+-- Logo click handler (toggle GUI)
+local LogoButton = Instance.new("TextButton")
+LogoButton.Size = UDim2.new(0, 40, 0, 40)
+LogoButton.Position = UDim2.new(0, 9, 0, 3)
+LogoButton.BackgroundTransparency = 1
+LogoButton.Text = ""
+LogoButton.ZIndex = 10
+LogoButton.Parent = TopBar
+
+LogoButton.MouseButton1Click:Connect(function()
+    if State.GuiOpen then
+        -- Hide everything except top bar
+        for _, child in Main:GetChildren() do
+            if child ~= TopBar then
+                child.Visible = false
+            end
+        end
+        Main.Size = UDim2.new(0, 320, 0, 54)
+        State.GuiOpen = false
+    else
+        -- Show everything
+        for _, child in Main:GetChildren() do
+            child.Visible = true
+        end
+        Main.Size = UDim2.new(0, 320, 0, 460)
+        State.GuiOpen = true
+    end
+end)
+
+-- Title "Script Factory" - moved higher
+local TitleLabel = MakeLabel(TopBar, UDim2.new(0, 52, 0, 6), UDim2.new(0, 200, 0, 22), "Script Factory", Color3.fromRGB(240,240,240), 16, Enum.TextXAlignment.Left)
+
+-- Version badge - positioned below title, not overlapping
+local VerBadge = Instance.new("Frame")
+VerBadge.Size = UDim2.new(0, 40, 0, 18)
+VerBadge.Position = UDim2.new(0, 52, 0, 30)
+VerBadge.BackgroundColor3 = Color3.fromRGB(255, 45, 45)
+VerBadge.BorderSizePixel = 0
+VerBadge.Parent = TopBar
+Corner(VerBadge, 4)
+
+MakeLabel(VerBadge, UDim2.new(0,0,0,0), UDim2.new(1,0,1,0), "v4.0", Color3.fromRGB(255,255,255), 10, Enum.TextXAlignment.Center)
+
+-- Glitch effect on title
+local function StartGlitchEffect()
+    if State.GlitchConn then State.GlitchConn:Disconnect() end
+    
+    local glitchChars = {"̷", "̸", "̴", "̵", "̶", "̷", "̸"}
+    local originalText = "Script Factory"
+    local lastGlitch = 0
+    
+    State.GlitchConn = RunService.RenderStepped:Connect(function()
+        local now = tick()
+        if now - lastGlitch > 0.15 then
+            lastGlitch = now
+            
+            -- Random glitch
+            if math.random() < 0.3 then
+                local pos = math.random(1, #originalText)
+                local char = string.sub(originalText, pos, pos)
+                local glitchChar = glitchChars[math.random(1, #glitchChars)]
+                local glitched = originalText:sub(1, pos-1) .. char .. glitchChar .. originalText:sub(pos+1)
+                TitleLabel.Text = glitched
+                
+                task.delay(0.08, function()
+                    TitleLabel.Text = originalText
+                end)
+            end
+        end
+        
+        -- Subtle color shift
+        local hue = (math.sin(now * 2) + 1) / 2
+        TitleLabel.TextColor3 = Color3.fromHSV(0, 0, 0.9 + hue * 0.1)
+    end)
+end
+
+StartGlitchEffect()
+
+-- ============================================
+-- CLOSE BUTTON - PROPER CROSS (X)
+-- ============================================
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Position = UDim2.new(1, -38, 0, 10)
+CloseBtn.Size = UDim2.new(0, 26, 0, 26)
+CloseBtn.Text = "X"
+CloseBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 33)
+CloseBtn.TextColor3 = Color3.fromRGB(200, 200, 200)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 14
+CloseBtn.BorderSizePixel = 0
+CloseBtn.AutoButtonColor = false
+CloseBtn.Parent = TopBar
+Corner(CloseBtn, 13)
+
+CloseBtn.MouseButton1Click:Connect(function()
+    State.Active = false
+    if State.Thread then task.cancel(State.Thread) end
+    if State.RainbowConn then State.RainbowConn:Disconnect() end
+    if State.GlitchConn then State.GlitchConn:Disconnect() end
+    GUI:Destroy()
+end)
+
+CloseBtn.MouseEnter:Connect(function()
+    local tween = TweenService:Create(CloseBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(220, 40, 40)})
+    tween:Play()
+end)
+CloseBtn.MouseLeave:Connect(function()
+    local tween = TweenService:Create(CloseBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(30, 30, 33)})
+    tween:Play()
+end)
+
+-- ============================================
+-- DIVIDER
+-- ============================================
+local Div = Instance.new("Frame")
+Div.Size = UDim2.new(1, -20, 0, 1)
+Div.Position = UDim2.new(0, 10, 0, 56)
+Div.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+Div.BorderSizePixel = 0
+Div.Parent = Main
+
+-- ============================================
+-- STATUS ROW WITH ANIMATION
+-- ============================================
+local StatusRow = Instance.new("Frame")
+StatusRow.Size = UDim2.new(1, -20, 0, 30)
+StatusRow.Position = UDim2.new(0, 10, 0, 64)
+StatusRow.BackgroundColor3 = Color3.fromRGB(22, 22, 25)
+StatusRow.BorderSizePixel = 0
+StatusRow.Parent = Main
+Corner(StatusRow, 5)
+
+local StatusDot = Instance.new("Frame")
+StatusDot.Size = UDim2.new(0, 7, 0, 7)
+StatusDot.Position = UDim2.new(0, 12, 0.5, -3)
+StatusDot.BackgroundColor3 = Color3.fromRGB(80, 200, 80)
+StatusDot.BorderSizePixel = 0
+StatusDot.Parent = StatusRow
+Corner(StatusDot, 3)
+
+-- Pulse animation for status dot
+local function StartDotPulse()
+    local pulse = 0
+    RunService.RenderStepped:Connect(function(delta)
+        if not StatusDot.Parent then return end
+        pulse = (pulse + delta * 3) % (math.pi * 2)
+        local scale = 1 + math.sin(pulse) * 0.3
+        
+        if State.Active then
+            StatusDot.BackgroundColor3 = Color3.fromRGB(
+                255,
+                60 + math.sin(pulse) * 40,
+                60 + math.sin(pulse) * 40
+            )
+        else
+            StatusDot.BackgroundColor3 = Color3.fromRGB(
+                80,
+                200 + math.sin(pulse) * 55,
+                80
+            )
+        end
+        
+        StatusDot.Size = UDim2.new(0, 7 * scale, 0, 7 * scale)
+    end)
+end
+
+StartDotPulse()
+
+local StatusText = MakeLabel(StatusRow, UDim2.new(0, 28, 0, 0), UDim2.new(1, -38, 1, 0), "idle — waiting for targets", Color3.fromRGB(160,160,160), 12)
+
+-- ============================================
+-- PLAYER LIST HEADER
+-- ============================================
+MakeLabel(Main, UDim2.new(0, 16, 0, 100), UDim2.new(0, 200, 0, 20), "PLAYERS", Color3.fromRGB(130,130,135), 11, Enum.TextXAlignment.Left)
+
+local PlayerCountBadge = Instance.new("Frame")
+PlayerCountBadge.Size = UDim2.new(0, 24, 0, 18)
+PlayerCountBadge.Position = UDim2.new(0, 76, 0, 101)
+PlayerCountBadge.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+PlayerCountBadge.BorderSizePixel = 0
+PlayerCountBadge.Parent = Main
+Corner(PlayerCountBadge, 4)
+
+local PlayerCountText = MakeLabel(PlayerCountBadge, UDim2.new(0,0,0,0), UDim2.new(1,0,1,0), "0", Color3.fromRGB(200,200,200), 10, Enum.TextXAlignment.Center)
+
+-- ============================================
+-- PLAYER LIST
+-- ============================================
+local ListContainer = Instance.new("Frame")
+ListContainer.Size = UDim2.new(1, -20, 0, 210)
+ListContainer.Position = UDim2.new(0, 10, 0, 124)
+ListContainer.BackgroundColor3 = Color3.fromRGB(18, 18, 20)
+ListContainer.BorderSizePixel = 0
+ListContainer.Parent = Main
+Corner(ListContainer, 6)
+Stroke(ListContainer, 0.5, Color3.fromRGB(35, 35, 40))
+
+local ScrollList = Instance.new("ScrollingFrame")
+ScrollList.Size = UDim2.new(1, -6, 1, -6)
+ScrollList.Position = UDim2.new(0, 3, 0, 3)
+ScrollList.BackgroundTransparency = 1
+ScrollList.BorderSizePixel = 0
+ScrollList.ScrollBarThickness = 2
+ScrollList.ScrollBarImageColor3 = Color3.fromRGB(255, 45, 45)
+ScrollList.CanvasSize = UDim2.new(0, 0, 0, 0)
+ScrollList.ScrollingDirection = Enum.ScrollingDirection.Y
+ScrollList.Parent = ListContainer
+
+-- ============================================
+-- BUTTONS
+-- ============================================
+local BtnY = 344
+local BtnH = 38
+local Gap = 7
+
+local StartBtn = MakeBtn(Main, UDim2.new(0, 10, 0, BtnY), UDim2.new(0.5, -13, 0, BtnH), "start fling", Color3.fromRGB(25, 25, 28), Color3.fromRGB(230,230,230), 14)
+Stroke(StartBtn, 0.5, Color3.fromRGB(255, 60, 60))
+
+local StopBtn = MakeBtn(Main, UDim2.new(0.5, 3, 0, BtnY), UDim2.new(0.5, -13, 0, BtnH), "stop", Color3.fromRGB(25, 25, 28), Color3.fromRGB(190,190,190), 14)
+Stroke(StopBtn, 0.5, Color3.fromRGB(70, 70, 75))
+
+local SelectBtn = MakeBtn(Main, UDim2.new(0, 10, 0, BtnY + BtnH + Gap), UDim2.new(0.5, -13, 0, 32), "select all", Color3.fromRGB(20, 20, 23), Color3.fromRGB(170,170,170), 12)
+
+local DeselectBtn = MakeBtn(Main, UDim2.new(0.5, 3, 0, BtnY + BtnH + Gap), UDim2.new(0.5, -13, 0, 32), "clear", Color3.fromRGB(20, 20, 23), Color3.fromRGB(170,170,170), 12)
+
+-- ============================================
+-- FOOTER
+-- ============================================
+local Footer = Instance.new("Frame")
+Footer.Size = UDim2.new(1, -20, 0, 28)
+Footer.Position = UDim2.new(0, 10, 0, 424)
+Footer.BackgroundColor3 = Color3.fromRGB(18, 18, 20)
+Footer.BorderSizePixel = 0
+Footer.Parent = Main
+Corner(Footer, 6)
+
+local TGLink = Instance.new("TextButton")
+TGLink.Position = UDim2.new(0, 10, 0, 0)
+TGLink.Size = UDim2.new(1, -20, 1, 0)
+TGLink.BackgroundTransparency = 1
+TGLink.Text = "t.me/script_factory"
+TGLink.TextColor3 = Color3.fromRGB(140, 170, 230)
+TGLink.Font = Enum.Font.Gotham
+TGLink.TextSize = 12
+TGLink.TextXAlignment = Enum.TextXAlignment.Center
+TGLink.Parent = Footer
+
+TGLink.MouseButton1Click:Connect(function()
+    setclipboard("https://t.me/script_factory")
+    Notify("Script Factory", "link copied!", 1.5)
+end)
+
+TGLink.MouseEnter:Connect(function()
+    TGLink.TextColor3 = Color3.fromRGB(200, 220, 255)
+end)
+TGLink.MouseLeave:Connect(function()
+    TGLink.TextColor3 = Color3.fromRGB(140, 170, 230)
+end)
+
+-- ============================================
+-- HOVER FX
+-- ============================================
+local function HoverBtn(btn, def, hov)
+    btn.MouseEnter:Connect(function() 
+        local tween = TweenService:Create(btn, TweenInfo.new(0.15), {BackgroundColor3 = hov})
+        tween:Play()
+    end)
+    btn.MouseLeave:Connect(function() 
+        local tween = TweenService:Create(btn, TweenInfo.new(0.15), {BackgroundColor3 = def})
+        tween:Play()
+    end)
+end
+
+HoverBtn(StartBtn, Color3.fromRGB(25, 25, 28), Color3.fromRGB(45, 12, 12))
+HoverBtn(StopBtn, Color3.fromRGB(25, 25, 28), Color3.fromRGB(55, 55, 60))
+HoverBtn(SelectBtn, Color3.fromRGB(20, 20, 23), Color3.fromRGB(45, 45, 50))
+HoverBtn(DeselectBtn, Color3.fromRGB(20, 20, 23), Color3.fromRGB(45, 45, 50))
+
+-- ============================================
+-- UPDATE STATUS
+-- ============================================
+local function UpdateStatus()
+    local count = CountTargets()
+    if State.Active then
+        StatusText.Text = string.format("active — %d targets", count)
+        StatusText.TextColor3 = Color3.fromRGB(255, 100, 100)
+    else
+        StatusText.Text = string.format("idle — %d selected", count)
+        StatusText.TextColor3 = Color3.fromRGB(160, 160, 160)
+    end
+end
+
+-- ============================================
+-- BUILD PLAYER LIST
+-- ============================================
+local function RefreshList()
+    for _, v in ScrollList:GetChildren() do v:Destroy() end
+    State.Checkboxes = {}
+    
+    local players = GetPlayers()
+    local y = 2
+    
+    for _, plr in players do
+        local entry = Instance.new("Frame")
+        entry.Size = UDim2.new(1, -6, 0, 40)
+        entry.Position = UDim2.new(0, 3, 0, y)
+        entry.BackgroundColor3 = Color3.fromRGB(24, 24, 27)
+        entry.BorderSizePixel = 0
+        entry.Parent = ScrollList
+        Corner(entry, 5)
+        
+        -- Avatar
+        local av = Instance.new("ImageLabel")
+        av.Size = UDim2.new(0, 30, 0, 30)
+        av.Position = UDim2.new(0, 8, 0.5, -15)
+        av.BackgroundColor3 = Color3.fromRGB(40, 40, 45)
+        av.Image = Players:GetUserThumbnailAsync(plr.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+        av.Parent = entry
+        Corner(av, 15)
+        
+        -- Name
+        MakeLabel(entry, UDim2.new(0, 46, 0, 5), UDim2.new(1, -54, 0, 18), plr.DisplayName, Color3.fromRGB(235,235,235), 13)
+        MakeLabel(entry, UDim2.new(0, 46, 0, 22), UDim2.new(1, -54, 0, 14), "@"..plr.Name, Color3.fromRGB(140,140,145), 11)
+        
+        -- Check circle
+        local check = Instance.new("Frame")
+        check.Size = UDim2.new(0, 22, 0, 22)
+        check.Position = UDim2.new(1, -30, 0.5, -11)
+        check.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+        check.BorderSizePixel = 0
+        check.Parent = entry
+        Corner(check, 11)
+        Stroke(check, 1, Color3.fromRGB(60, 60, 65))
+        
+        local checkMark = MakeLabel(check, UDim2.new(0,0,0,0), UDim2.new(1,0,1,0), "✓", Color3.fromRGB(255, 70, 70), 13, Enum.TextXAlignment.Center)
+        checkMark.Visible = State.Targets[plr.Name] ~= nil
+        
+        if State.Targets[plr.Name] then
+            entry.BackgroundColor3 = Color3.fromRGB(38, 16, 16)
+            check.BackgroundColor3 = Color3.fromRGB(255, 45, 45)
+            checkMark.TextColor3 = Color3.fromRGB(255,255,255)
+        end
+        
+        -- Click
+        local click = Instance.new("TextButton")
+        click.Size = UDim2.new(1, 0, 1, 0)
+        click.BackgroundTransparency = 1
+        click.Text = ""
+        click.ZIndex = 5
+        click.Parent = entry
+        
+        click.MouseButton1Click:Connect(function()
+            if State.Targets[plr.Name] then
+                State.Targets[plr.Name] = nil
+                checkMark.Visible = false
+                local t1 = TweenService:Create(entry, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(24, 24, 27)})
+                local t2 = TweenService:Create(check, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(35, 35, 40)})
+                t1:Play()
+                t2:Play()
+                checkMark.TextColor3 = Color3.fromRGB(255, 70, 70)
+            else
+                State.Targets[plr.Name] = plr
+                checkMark.Visible = true
+                local t1 = TweenService:Create(entry, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(38, 16, 16)})
+                local t2 = TweenService:Create(check, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(255, 45, 45)})
+                t1:Play()
+                t2:Play()
+                checkMark.TextColor3 = Color3.fromRGB(255,255,255)
+            end
+            UpdateStatus()
+        end)
+        
+        click.MouseEnter:Connect(function()
+            if not State.Targets[plr.Name] then
+                TweenService:Create(entry, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(32, 32, 35)}):Play()
+            end
+        end)
+        click.MouseLeave:Connect(function()
+            if not State.Targets[plr.Name] then
+                TweenService:Create(entry, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(24, 24, 27)}):Play()
+            end
+        end)
+        
+        State.Checkboxes[plr.Name] = { Entry = entry, Check = check, Mark = checkMark }
+        y = y + 44
+    end
+    
+    ScrollList.CanvasSize = UDim2.new(0, 0, 0, y + 2)
+    PlayerCountText.Text = tostring(#players)
+end
+
+-- ============================================
+-- SELECT ALL / CLEAR
+-- ============================================
+local function SelectAll()
+    for _, plr in GetPlayers() do
+        State.Targets[plr.Name] = plr
+        local d = State.Checkboxes[plr.Name]
+        if d then
+            d.Mark.Visible = true
+            TweenService:Create(d.Entry, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(38, 16, 16)}):Play()
+            TweenService:Create(d.Check, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(255, 45, 45)}):Play()
+            d.Mark.TextColor3 = Color3.fromRGB(255,255,255)
+        end
+    end
+    UpdateStatus()
+end
+
+local function ClearAll()
+    State.Targets = {}
+    for _, d in State.Checkboxes do
+        d.Mark.Visible = false
+        TweenService:Create(d.Entry, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(24, 24, 27)}):Play()
+        TweenService:Create(d.Check, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(35, 35, 40)}):Play()
+        d.Mark.TextColor3 = Color3.fromRGB(255, 70, 70)
+    end
+    UpdateStatus()
+end
+
+-- ============================================
+-- FLING ENGINE
+-- ============================================
+local function FlingTarget(target)
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    local root = hum.RootPart
+    if not root then return end
+    
+    local tchar = target.Character
+    if not tchar then return end
+    local thum = tchar:FindFirstChildOfClass("Humanoid")
+    local troot = thum and thum.RootPart
+    local thead = tchar:FindFirstChild("Head")
+    local tacc = tchar:FindFirstChildOfClass("Accessory")
+    local thandle = tacc and tacc:FindFirstChild("Handle")
+    
+    if thum and thum.Sit then return end
+    if not tchar:FindFirstChildWhichIsA("BasePart") then return end
+    
+    if root.Velocity.Magnitude < 50 then
+        State.OldPos = root.CFrame
+    end
+    
+    if thead then
+        Workspace.CurrentCamera.CameraSubject = thead
+    elseif thandle then
+        Workspace.CurrentCamera.CameraSubject = thandle
+    elseif thum then
+        Workspace.CurrentCamera.CameraSubject = thum
+    end
+    
+    local function Force(bp, off, rot)
+        root.CFrame = CFrame.new(bp.Position) * off * rot
+        char:SetPrimaryPartCFrame(CFrame.new(bp.Position) * off * rot)
+        root.Velocity = Vector3.new(9e7, 9e7*10, 9e7)
+        root.RotVelocity = Vector3.new(9e8, 9e8, 9e8)
+    end
+    
+    local function Seq(bp)
+        local dur = 2
+        local st = tick()
+        local ang = 0
+        repeat
+            if not root or not thum then break end
+            local md = thum.MoveDirection
+            local vm = bp.Velocity.Magnitude
+            if vm < 50 then
+                ang = ang + 100
+                local r = CFrame.Angles(math.rad(ang),0,0)
+                Force(bp, CFrame.new(0,1.5,0)+md*vm/1.25, r)
+                task.wait()
+                Force(bp, CFrame.new(0,-1.5,0)+md*vm/1.25, r)
+                task.wait()
+                Force(bp, CFrame.new(0,1.5,0)+md*vm/1.25, r)
+                task.wait()
+                Force(bp, CFrame.new(0,-1.5,0)+md*vm/1.25, r)
+                task.wait()
+                Force(bp, CFrame.new(0,1.5,0)+md, r)
+                task.wait()
+                Force(bp, CFrame.new(0,-1.5,0)+md, r)
+                task.wait()
+            else
+                Force(bp, CFrame.new(0,1.5,thum.WalkSpeed), CFrame.Angles(math.rad(90),0,0))
+                task.wait()
+                Force(bp, CFrame.new(0,-1.5,-thum.WalkSpeed), CFrame.new())
+                task.wait()
+                Force(bp, CFrame.new(0,1.5,thum.WalkSpeed), CFrame.Angles(math.rad(90),0,0))
+                task.wait()
+                Force(bp, CFrame.new(0,-1.5,0), CFrame.Angles(math.rad(90),0,0))
+                task.wait()
+                Force(bp, CFrame.new(0,-1.5,0), CFrame.new())
+                task.wait()
+                Force(bp, CFrame.new(0,-1.5,0), CFrame.Angles(math.rad(90),0,0))
+                task.wait()
+                Force(bp, CFrame.new(0,-1.5,0), CFrame.new())
+                task.wait()
+            end
+        until tick() > st + dur or not State.Active
+    end
+    
+    Workspace.FallenPartsDestroyHeight = 0/0
+    
+    local bv = Instance.new("BodyVelocity")
+    bv.Velocity = Vector3.zero
+    bv.MaxForce = Vector3.new(9e9,9e9,9e9)
+    bv.Parent = root
+    
+    hum:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+    
+    local tp = troot or thead or thandle
+    if tp then Seq(tp) end
+    
+    bv:Destroy()
+    hum:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+    Workspace.CurrentCamera.CameraSubject = hum
+    
+    if State.OldPos then
+        repeat
+            root.CFrame = State.OldPos * CFrame.new(0,0.5,0)
+            char:SetPrimaryPartCFrame(State.OldPos * CFrame.new(0,0.5,0))
+            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+            for _, p in char:GetChildren() do
+                if p:IsA("BasePart") then
+                    p.Velocity = Vector3.zero
+                    p.RotVelocity = Vector3.zero
+                end
+            end
+            task.wait()
+        until (root.Position - State.OldPos.Position).Magnitude < 25
+        Workspace.FallenPartsDestroyHeight = State.FPDH
+    end
+end
+
+-- ============================================
+-- START / STOP
+-- ============================================
+local function Start()
+    if State.Active then return end
+    if CountTargets() == 0 then
+        StatusText.Text = "no targets selected"
+        StatusText.TextColor3 = Color3.fromRGB(255, 120, 120)
+        task.wait(1.2)
+        UpdateStatus()
+        return
+    end
+    
+    State.Active = true
+    UpdateStatus()
+    Notify("Script Factory", "fling started", 1.5)
+    
+    State.Thread = task.spawn(function()
+        while State.Active do
+            local valid = {}
+            for n, p in State.Targets do
+                if p and p.Parent then valid[n] = p
+                else
+                    State.Targets[n] = nil
+                    local d = State.Checkboxes[n]
+                    if d then
+                        d.Mark.Visible = false
+                        TweenService:Create(d.Entry, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(24,24,27)}):Play()
+                        TweenService:Create(d.Check, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(35,35,40)}):Play()
+                        d.Mark.TextColor3 = Color3.fromRGB(255,70,70)
+                    end
+                end
+            end
+            
+            for _, p in valid do
+                if not State.Active then break end
+                pcall(function() FlingTarget(p) end)
+                task.wait(0.12)
+            end
+            
+            UpdateStatus()
+            task.wait(0.4)
+        end
+    end)
+end
+
+local function Stop()
+    if not State.Active then return end
+    State.Active = false
+    if State.Thread then task.cancel(State.Thread) end
+    State.Thread = nil
+    UpdateStatus()
+    Notify("Script Factory", "fling stopped", 1.5)
+end
+
+-- ============================================
+-- BIND EVENTS
+-- ============================================
+StartBtn.MouseButton1Click:Connect(Start)
+StopBtn.MouseButton1Click:Connect(Stop)
+SelectBtn.MouseButton1Click:Connect(SelectAll)
+DeselectBtn.MouseButton1Click:Connect(ClearAll)
+
+Players.PlayerAdded:Connect(function()
+    task.wait(0.3)
+    RefreshList()
+    UpdateStatus()
+end)
+
+Players.PlayerRemoving:Connect(function(p)
+    if State.Targets[p.Name] then State.Targets[p.Name] = nil end
+    RefreshList()
+    UpdateStatus()
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+    if State.Active then
+        Stop()
+        task.wait(0.8)
+        Start()
+    end
+end)
+
+-- ============================================
+-- INIT
+-- ============================================
+RefreshList()
+UpdateStatus()
+Notify("Script Factory", "loaded — click SF to toggle", 2.5)
